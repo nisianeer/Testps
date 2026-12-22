@@ -32,8 +32,7 @@ jobs:
               "PS5 Digital": "https://www.playstation.com/it-it/ps5/digital-edition-825-gb/",
               "PS5 Pro": "https://www.playstation.com/it-it/ps5/ps5-pro/buy-now/",
           }
-          COMPRA = re.compile(r"aggiungi al carrello", re.I)
-          ESAURITO = re.compile(r"non disponibile|esaurit", re.I)
+          ESAURITO = re.compile(r"scorte attualmente esaurite|non disponibile per l.acquisto", re.I)
 
           def avvisa(testo, link=None):
               intestazioni = {"Title": "Alert PS5", "Priority": "urgent"}
@@ -44,10 +43,6 @@ jobs:
                   data=testo.encode(), headers=intestazioni)
               urllib.request.urlopen(req, timeout=20)
 
-          def visibile(pagina, regex):
-              elementi = pagina.locator("button:visible, a:visible").filter(has_text=regex)
-              return elementi.count() > 0
-
           stati = {}
           with sync_playwright() as p:
               browser = p.chromium.launch()
@@ -57,20 +52,13 @@ jobs:
                       risposta = pagina.goto(url, wait_until="domcontentloaded", timeout=60000)
                       pagina.wait_for_timeout(10000)
                       testo = pagina.inner_text("body")
-                      print(nome, "| TESTO |", [r.strip() for r in testo.splitlines()
-                            if re.search(r"disponib|esaurit|carrello|acquist|ordina", r, re.I)][:30])
-                      codice = pagina.locator(
-                          "[class*=cart i], [class*=stock i], [class*=buy i], [data-product-code]"
-                      ).evaluate_all("e => e.slice(0,25).map(x => x.cloneNode(false).outerHTML.slice(0,300))")
-                      for riga in codice:
-                          print(nome, "| HTML |", riga)
-                      if visibile(pagina, ESAURITO):
-                          stati[nome] = "esaurita"
-                      elif visibile(pagina, COMPRA):
-                          stati[nome] = "DISPONIBILE"
-                          avvisa(f"{nome} forse disponibile! Tocca per aprire.", url)
-                      else:
+                      if risposta.status != 200 or "PS5" not in pagina.title():
                           stati[nome] = "non leggibile"
+                      elif ESAURITO.search(testo):
+                          stati[nome] = "esaurita"
+                      else:
+                          stati[nome] = "DISPONIBILE?"
+                          avvisa(f"{nome}: la scritta di esaurito non c'è più. Controlla subito!", url)
                   except Exception as errore:
                       stati[nome] = "non leggibile"
                       print(nome, errore)
