@@ -70,4 +70,11 @@ jobs:
                       print(nome, errore)
               browser.close()
 
-          riepilogo = ", ".join(f"{n}: {s}" for n, s in st
+          riepilogo = ", ".join(f"{n}: {s}" for n, s in stati.items())
+          print(riepilogo)
+          if os.environ["MANUALE"] == "true":
+              avvisa("Prova riuscita. " + riepilogo)
+          if "non leggibile" in stati.values():
+              sys.exit("Almeno una pagina non e' leggibile")
+          EOF
+          python check.py
