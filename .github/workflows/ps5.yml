@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      prova:
+        description: "Invia notifica di prova"
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -21,7 +26,7 @@ jobs:
       - name: Controlla disponibilita
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          MANUALE: ${{ github.event_name == 'workflow_dispatch' }}
+          MANUALE: ${{ inputs.prova == true }}
         run: |
           cat > check.py <<'EOF'
           import os, re, sys, urllib.request
@@ -58,7 +63,7 @@ jobs:
                           stati[nome] = "esaurita"
                       else:
                           stati[nome] = "DISPONIBILE?"
-                          avvisa(f"{nome}: la scritta di esaurito non c'è più. Controlla subito!", url)
+                          avvisa(f"{nome}: la scritta di esaurito non c'è più. Controlla subito! {url}", url)
                   except Exception as errore:
                       stati[nome] = "non leggibile"
                       print(nome, errore)
