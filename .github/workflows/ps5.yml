@@ -1,0 +1,78 @@
+name: Alert PS5 Italia
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  controlla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install playwright==1.47.0
+          playwright install --with-deps chromium
+      - name: Controlla disponibilita
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          MANUALE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          cat > check.py <<'EOF'
+          import os, re, sys, urllib.request
+          from playwright.sync_api import sync_playwright
+
+          PRODOTTI = {
+              "PS5 con lettore": "https://www.playstation.com/it-it/ps5/1-tb-disc/",
+              "PS5 Digital": "https://www.playstation.com/it-it/ps5/digital-edition-825-gb/",
+              "PS5 Pro": "https://www.playstation.com/it-it/ps5/ps5-pro/buy-now/",
+          }
+          COMPRA = re.compile(r"aggiungi al carrello", re.I)
+          ESAURITO = re.compile(r"non disponibile|esaurit", re.I)
+
+          def avvisa(testo, link=None):
+              intestazioni = {"Title": "Alert PS5", "Priority": "urgent"}
+              if link:
+                  intestazioni["Click"] = link
+              req = urllib.request.Request(
+                  "https://ntfy.sh/" + os.environ["NTFY_TOPIC"],
+                  data=testo.encode(), headers=intestazioni)
+              urllib.request.urlopen(req, timeout=20)
+
+          def visibile(pagina, regex):
+              elementi = pagina.locator("button:visible, a:visible").filter(has_text=regex)
+              return elementi.count() > 0
+
+          stati = {}
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              pagina = browser.new_page(locale="it-IT")
+              for nome, url in PRODOTTI.items():
+                  try:
+                      pagina.goto(url, wait_until="domcontentloaded", timeout=60000)
+                      pagina.wait_for_timeout(10000)
+                      if visibile(pagina, ESAURITO):
+                          stati[nome] = "esaurita"
+                      elif visibile(pagina, COMPRA):
+                          stati[nome] = "DISPONIBILE"
+                          avvisa(f"{nome} forse disponibile! Tocca per aprire.", url)
+                      else:
+                          stati[nome] = "non leggibile"
+                  except Exception as errore:
+                      stati[nome] = "non leggibile"
+                      print(nome, errore)
+              browser.close()
+
+          riepilogo = ", ".join(f"{n}: {s}" for n, s in stati.items())
+          print(riepilogo)
+          if os.environ["MANUALE"] == "true":
+              avvisa("Prova riuscita. " + riepilogo)
+          if "non leggibile" in stati.values():
+              sys.exit("Almeno una pagina non e' leggibile")
+          EOF
+          python check.py
