@@ -10,13 +10,18 @@ on:
         type: boolean
         default: true
 
-permissions: {}
+permissions:
+  contents: write
+
+concurrency:
+  group: ps5
 
 jobs:
   controlla:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -69,6 +74,19 @@ jobs:
                       print(nome, errore)
               browser.close()
 
+          import json, datetime
+          try:
+              dati = json.load(open("stato.json"))
+          except FileNotFoundError:
+              dati = {"stati": {}, "storico": []}
+          ora = datetime.datetime.now(datetime.timezone.utc).isoformat()
+          for n, s in stati.items():
+              if dati["stati"].get(n) != s:
+                  dati["storico"].append({"t": ora, "nome": n, "stato": s})
+          dati["stati"] = stati
+          dati["storico"] = dati["storico"][-100:]
+          json.dump(dati, open("stato.json", "w"), ensure_ascii=False)
+
           riepilogo = ", ".join(f"{n}: {s}" for n, s in stati.items())
           print(riepilogo)
           if os.environ["MANUALE"] == "true":
@@ -77,3 +95,14 @@ jobs:
               sys.exit("Almeno una pagina non e' leggibile")
           EOF
           python check.py
+      - name: Salva lo stato
+        if: always()
+        run: |
+          [ -f stato.json ] || exit 0
+          git add stato.json
+          git diff --cached --quiet && exit 0
+          git config user.name "radar-ps5"
+          git config user.email "actions@users.noreply.github.com"
+          git commit -m "Aggiorna stato"
+          git pull --rebase
+          git push
