@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radar PS5 Italia</title>
+<style>
+:root{--bg:#eef1f7;--card:#fff;--ink:#14213d;--muted:#586079;--line:#d5dbe8;--no:#8a2f45;--si:#0b7a53;--link:#2346c8;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#121a2e;--card:#1b2540;--ink:#eef1fa;--muted:#a7b0cb;--line:#2e3a5c;--no:#ff98ac;--si:#55dca8;--link:#9db4ff;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.5rem 1rem}
+h1{margin:0;font-size:2rem}h2{margin:2rem 0 .5rem;font-size:1.2rem}
+p{margin:.25rem 0;color:var(--muted)}a{color:var(--link)}
+.console{background:var(--card);border-left:8px solid var(--line);padding:1rem;margin-top:.75rem;border-radius:4px}
+.console strong{display:block;font-size:1.6rem}
+.esaurita{border-color:var(--no)}.esaurita strong{color:var(--no)}
+.disponibile{border-color:var(--si)}.disponibile strong{color:var(--si)}
+ul{list-style:none;padding:0;margin:0}li{padding:.5rem 0;border-bottom:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+<h1>Radar PS5 Italia</h1>
+<p id="controllo">Carico i dati…</p>
+<div id="console"></div>
+<h2>Storico dei cambiamenti</h2>
+<ul id="storico"><li>Nessun dato ancora.</li></ul>
+</main>
+<script>
+const REPO = "nisianeer/Testps";
+const PAGINE = {
+  "PS5 con lettore": "https://www.playstation.com/it-it/ps5/1-tb-disc/",
+  "PS5 Digital": "https://www.playstation.com/it-it/ps5/digital-edition-825-gb/",
+  "PS5 Pro": "https://www.playstation.com/it-it/ps5/ps5-pro/buy-now/",
+  "Ricondizionata con lettore": "https://www.playstation.com/it-it/ps5/certified-refurbished/",
+  "Ricondizionata Slim con lettore": "https://www.playstation.com/it-it/ps5/certified-refurbished-ps5-slim/",
+  "Ricondizionata Slim Digital": "https://www.playstation.com/it-it/ps5/certified-refurbished-ps5-slim-digital-edition/",
+  "Ricondizionata Pro": "https://www.playstation.com/it-it/ps5/certified-refurbished-playstation-5-pro-console/",
+};
+const TESTI = {"esaurita":"Esaurita","DISPONIBILE?":"Forse disponibile","non leggibile":"Non leggibile"};
+const quando = t => new Date(t).toLocaleString("it-IT",{dateStyle:"short",timeStyle:"short"});
+function nodo(tag, testo){ const n = document.createElement(tag); n.textContent = testo; return n; }
+
+async function stati(){
+  try{
+    const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/stato.json?t=${Date.now()}`);
+    if(!r.ok) throw 0;
+    const d = await r.json();
+    const box = document.getElementById("console");
+    box.replaceChildren(...Object.entries(PAGINE).map(([nome,url]) => {
+      const s = d.stati[nome];
+      const div = nodo("div","");
+      div.className = "console " + (s === "esaurita" ? "esaurita" : s === "DISPONIBILE?" ? "disponibile" : "");
+      const a = nodo("a","Apri la pagina ufficiale"); a.href = url;
+      div.append(nodo("span",nome), nodo("strong",TESTI[s] || "Sconosciuto"), a);
+      return div;
+    }));
+    if(d.storico.length) document.getElementById("storico").replaceChildren(
+      ...d.storico.slice().reverse().map(e => nodo("li",`${quando(e.t)}, ${e.nome}: ${TESTI[e.stato]}`)));
+  }catch{
+    document.getElementById("console").replaceChildren(nodo("p","Stato non ancora disponibile. Avvia il workflow e ricarica tra qualche minuto."));
+  }
+}
+async function ultimo(){
+  const el = document.getElementById("controllo");
+  try{
+    const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/ps5.yml/runs?status=completed&per_page=1`);
+    if(!r.ok) throw 0;
+    const run = (await r.json()).workflow_runs[0];
+    const vecchio = Date.now() - new Date(run.updated_at) > 15*60000;
+    el.textContent = `Ultimo controllo: ${quando(run.updated_at)}` +
+      (run.conclusion !== "success" ? ". È fallito: guarda Actions." : vecchio ? ". Sono passati oltre 15 minuti: controlla il timer." : "");
+  }catch{ el.textContent = "Non riesco a leggere l’ora dell’ultimo controllo. Riprova più tardi."; }
+}
+function aggiorna(){ stati(); ultimo(); }
+aggiorna();
+setInterval(aggiorna, 120000);
+</script>
+</body>
+</html>
