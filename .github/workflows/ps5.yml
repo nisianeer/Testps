@@ -34,15 +34,19 @@ jobs:
           MANUALE: ${{ inputs.prova == true }}
         run: |
           cat > check.py <<'EOF'
-          import os, re, sys, urllib.request
+          import datetime, json, os, re, sys, time, urllib.request
           from playwright.sync_api import sync_playwright
 
           PRODOTTI = {
               "PS5 con lettore": "https://www.playstation.com/it-it/ps5/1-tb-disc/",
               "PS5 Digital": "https://www.playstation.com/it-it/ps5/digital-edition-825-gb/",
               "PS5 Pro": "https://www.playstation.com/it-it/ps5/ps5-pro/buy-now/",
+              "Ricondizionata con lettore": "https://www.playstation.com/it-it/ps5/certified-refurbished/",
+              "Ricondizionata Slim con lettore": "https://www.playstation.com/it-it/ps5/certified-refurbished-ps5-slim/",
+              "Ricondizionata Slim Digital": "https://www.playstation.com/it-it/ps5/certified-refurbished-ps5-slim-digital-edition/",
+              "Ricondizionata Pro": "https://www.playstation.com/it-it/ps5/certified-refurbished-playstation-5-pro-console/",
           }
-          ESAURITO = re.compile(r"scorte attualmente esaurite|non disponibile per l.acquisto", re.I)
+          ESAURITO = re.compile(r"scorte attualmente esaurite|non disponibile per l.acquisto|^\s*non disponibile\s*$", re.I | re.M)
 
           def avvisa(testo, link=None):
               intestazioni = {"Title": "Alert PS5", "Priority": "urgent"}
@@ -53,46 +57,64 @@ jobs:
                   data=testo.encode(), headers=intestazioni)
               urllib.request.urlopen(req, timeout=20)
 
-          stati = {}
-          with sync_playwright() as p:
-              browser = p.chromium.launch()
-              pagina = browser.new_page(locale="it-IT")
-              for nome, url in PRODOTTI.items():
-                  try:
-                      risposta = pagina.goto(url, wait_until="domcontentloaded", timeout=60000)
-                      pagina.wait_for_timeout(10000)
-                      testo = pagina.inner_text("body")
-                      if risposta.status != 200 or "PS5" not in pagina.title():
-                          stati[nome] = "non leggibile"
-                      elif ESAURITO.search(testo):
-                          stati[nome] = "esaurita"
-                      else:
-                          stati[nome] = "DISPONIBILE?"
-                          avvisa(f"{nome}: la scritta di esaurito non c'è più. Controlla subito! {url}", url)
-                  except Exception as errore:
-                      stati[nome] = "non leggibile"
-                      print(nome, errore)
-              browser.close()
-
-          import json, datetime
+          stati, avvisati = {}, set()
           try:
               dati = json.load(open("stato.json"))
           except FileNotFoundError:
               dati = {"stati": {}, "storico": []}
-          ora = datetime.datetime.now(datetime.timezone.utc).isoformat()
-          for n, s in stati.items():
-              if dati["stati"].get(n) != s:
-                  dati["storico"].append({"t": ora, "nome": n, "stato": s})
-          dati["stati"] = stati
+          prova = os.environ["MANUALE"] == "true"
+          COMPRA = re.compile(r"aggiungi al carrello", re.I)
+          PRONTA = """() => /scorte attualmente esaurite|non disponibile per l.acquisto|aggiungi al carrello/i
+              .test(document.body.innerText)"""
+
+          def controlla(pagina, nome, url):
+              risposta = pagina.goto(url, wait_until="domcontentloaded", timeout=30000)
+              try:
+                  pagina.wait_for_function(PRONTA, timeout=10000)
+              except Exception:
+                  pass
+              pulsanti = pagina.locator("button:visible, a:visible").filter(has_text=COMPRA)
+              if any(pulsanti.nth(i).is_enabled() for i in range(pulsanti.count())):
+                  return "DISPONIBILE?", "c'è il pulsante Aggiungi al carrello!"
+              if risposta.status != 200 or not re.search(r"PS5|PlayStation", pagina.title()):
+                  print(nome, "| codice", risposta.status, "|", pagina.title())
+                  return "non leggibile", ""
+              if ESAURITO.search(pagina.inner_text("body")):
+                  return "esaurita", ""
+              return "DISPONIBILE?", "la scritta di esaurito non c'è più."
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              pagina = browser.new_page(locale="it-IT")
+              fine = time.time() + 240
+              while True:
+                  inizio = time.time()
+                  for nome, url in PRODOTTI.items():
+                      try:
+                          stato, motivo = controlla(pagina, nome, url)
+                      except Exception as errore:
+                          stato, motivo = "non leggibile", ""
+                          print(nome, errore)
+                      stati[nome] = stato
+                      if stato == "DISPONIBILE?" and nome not in avvisati:
+                          avvisati.add(nome)
+                          avvisa(f"{nome}: {motivo} {url}", url)
+                      if dati["stati"].get(nome) != stato:
+                          ora = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                          dati["storico"].append({"t": ora, "nome": nome, "stato": stato})
+                          dati["stati"][nome] = stato
+                  print(f"Giro in {time.time() - inizio:.0f} s:", stati, flush=True)
+                  if prova or time.time() > fine:
+                      break
+                  time.sleep(max(0, 20 - (time.time() - inizio)))
+              browser.close()
+
           dati["storico"] = dati["storico"][-100:]
           json.dump(dati, open("stato.json", "w"), ensure_ascii=False)
-
-          riepilogo = ", ".join(f"{n}: {s}" for n, s in stati.items())
-          print(riepilogo)
-          if os.environ["MANUALE"] == "true":
-              avvisa("Prova riuscita. " + riepilogo)
-          if "non leggibile" in stati.values():
-              sys.exit("Almeno una pagina non e' leggibile")
+          if prova:
+              avvisa("Prova riuscita. " + ", ".join(f"{n}: {s}" for n, s in stati.items()))
+          if all(s == "non leggibile" for s in stati.values()):
+              sys.exit("Nessuna pagina leggibile")
           EOF
           python check.py
       - name: Salva lo stato
